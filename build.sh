@@ -30,6 +30,6 @@ swiftc \
     -O -wmo -swift-version 5 \
     -framework AppKit -framework WebKit -framework JavaScriptCore \
     -o bin/rexmd \
-    Sources/main.swift Sources/Terminal.swift Sources/Renderer.swift Sources/HTML.swift Sources/Assets.swift Sources/Viewer.swift
+    Sources/main.swift Sources/Terminal.swift Sources/Renderer.swift Sources/HTML.swift Sources/Assets.swift Sources/Viewer.swift Sources/Companion.swift
 
 echo "built bin/rexmd"

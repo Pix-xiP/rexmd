@@ -10,22 +10,40 @@ import subprocess
 import tempfile
 import termios
 import time
+import json
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIN = str(ROOT / "bin/rexmd")
 
 
-def viewer():
+def viewer(companion=False):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 640, 384))
     env = dict(os.environ)
     env.pop("REX_SESSION", None)
     env.pop("REX_BLOCK", None)
+    fixture = tempfile.TemporaryDirectory(prefix="rexmd-rex-stub-")
+    record = pathlib.Path(fixture.name) / "calls.json"
+    if companion:
+        rex = pathlib.Path(fixture.name) / "rex"
+        rex.write_text("""#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:3] == ['block', 'call']:
+    print(json.dumps(dict(columns=80, rows=24, cell_width_px=8, cell_height_px=16)))
+else:
+    with open(os.environ['REXMD_TEST_RECORD'], 'w') as f:
+        json.dump(sys.argv[1:], f)
+""")
+        rex.chmod(0o755)
+        env.update(REX_SESSION="test-session", REX_BLOCK="test-block",
+                   PATH=fixture.name + os.pathsep + env["PATH"],
+                   REXMD_TEST_RECORD=str(record))
     # A controlling terminal is required for the viewer's /dev/tty.
     def terminal():
         os.setsid()
         fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-    process = subprocess.Popen([BIN, "--view", str(ROOT / "README.md")],
+    process = subprocess.Popen([BIN, "--view"] + (["--companion"] if companion else []) +
+                               [str(ROOT / "README.md")],
                                stdin=slave, stdout=slave, stderr=slave,
                                env=env, preexec_fn=terminal)
     received = b""
@@ -62,12 +80,19 @@ def viewer():
                 break
             received += data
         assert b"\x1b[?1049l" in received, "alternate screen not restored"
+        if companion:
+            args = json.loads(record.read_text())
+            assert "--split=right" in args and "--focus=false" in args
+            snapshot = pathlib.Path(args[-1])
+            assert "rexmd" in snapshot.read_text()
+            snapshot.unlink()  # Stub didn't actually start less.
     finally:
         if process.poll() is None:
             process.kill()
             process.wait()
         os.close(master)
         os.close(slave)
+        fixture.cleanup()
 
 
 with tempfile.TemporaryDirectory(prefix="rexmd-tests-") as temp:
@@ -78,4 +103,5 @@ with tempfile.TemporaryDirectory(prefix="rexmd-tests-") as temp:
     invalid = subprocess.run([BIN, "--view", "--text"], capture_output=True)
     assert invalid.returncode == 2
 viewer()
+viewer(companion=True)
 print("smoke tests passed")

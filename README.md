@@ -59,6 +59,14 @@ and `q` to return to your shell. Each mode remembers its own page.
 Use Rex's normal selection gesture in text mode. The default invocation still
 prints images into scrollback and exits.
 
+### Companion text pane
+
+`rexmd --companion README.md` opens a text snapshot in a split to the right,
+without taking focus. Select and copy text normally in that pane; use `/` to
+search in `less`, and `q` to close it. Works with `--view` and piped input too.
+Requires running inside Rex. The snapshot is removed when `less` exits normally;
+it does not track subsequent document edits.
+
 * Rex reports the pane's exact cell size, so text is rendered at the same
   physical size as the terminal font. `--scale` nudges it.
 * Long documents are split into viewport-sized pages; each page is placed in the

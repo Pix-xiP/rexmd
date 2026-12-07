@@ -11,6 +11,7 @@ struct Options {
     var outDir: String?
     var text = false
     var view = false
+    var companion = false
     var verbose = false
     var showHelp = false
     var showVersion = false
@@ -34,6 +35,7 @@ func printHelp() {
       -o, --out DIR       Write page-001.png, page-002.png, ... into DIR
           --text          Print the document as plain text instead of images
           --view          In-pane pager: t toggles rendered/text; n/p page; q quit
+          --companion     Open a selectable text snapshot in a Rex split
           --max-pages N   Stop after N pages (default 400)
       -v, --verbose       Report what is happening on stderr
       -V, --version       Print the version
@@ -97,6 +99,8 @@ func parseArguments() -> Options {
             options.text = true
         case "--view":
             options.view = true
+        case "--companion":
+            options.companion = true
         case "--max-pages":
             guard let pages = Int(value(argument)), pages > 0 else {
                 FileHandle.standardError.write(Data("rexmd: --max-pages needs a positive number\n".utf8))
@@ -150,6 +154,17 @@ func readMarkdown(_ options: Options) -> (text: String, baseURL: URL?) {
 var options = parseArguments()
 if options.showHelp { printHelp(); exit(0) }
 if options.showVersion { print("rexmd \(version)"); exit(0) }
+if options.companion {
+    guard ProcessInfo.processInfo.environment["REX_SESSION"] != nil,
+          ProcessInfo.processInfo.environment["REX_BLOCK"] != nil else {
+        log("--companion must run inside a Rex pane")
+        exit(1)
+    }
+    if options.text || options.outDir != nil {
+        log("--companion cannot be combined with --text or --out")
+        exit(2)
+    }
+}
 if options.view && (options.text || options.outDir != nil) {
     log("--view cannot be combined with --text or --out")
     exit(2)
@@ -174,7 +189,9 @@ let application = NSApplication.shared
 application.setActivationPolicy(.accessory)
 
 let size = Terminal.detectSize()
-let renderWidth = min(options.width ?? size.cols, size.cols)
+// Rex's default companion split gets half the available columns, minus its divider.
+let availableColumns = options.companion ? max(11, (size.cols - 1) / 2) : size.cols
+let renderWidth = min(options.width ?? availableColumns, availableColumns)
 let renderHeight = options.view ? max(1, size.rows - 2) : size.rows
 
 if options.verbose {
@@ -228,6 +245,9 @@ guard renderer.load(html: html, baseURL: input.baseURL) else {
 if options.text {
     print(renderer.plainText())
     exit(0)
+}
+if options.companion {
+    Companion.open(text: renderer.plainText())
 }
 
 if options.verbose {
