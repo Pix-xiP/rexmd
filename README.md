@@ -51,6 +51,14 @@ blends into the pane instead of sitting in a coloured box.
 
 ## Notes
 
+### In-pane viewer
+
+`rexmd --view README.md` opens a pager inside Rex. Press `t` to switch
+between rendered pages and selectable terminal text, `n`/`p` to change pages,
+and `q` to return to your shell. Each mode remembers its own page.
+Use Rex's normal selection gesture in text mode. The default invocation still
+prints images into scrollback and exits.
+
 * Rex reports the pane's exact cell size, so text is rendered at the same
   physical size as the terminal font. `--scale` nudges it.
 * Long documents are split into viewport-sized pages; each page is placed in the

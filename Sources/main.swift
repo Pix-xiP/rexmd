@@ -10,6 +10,7 @@ struct Options {
     var scale: Double = 1.0
     var outDir: String?
     var text = false
+    var view = false
     var verbose = false
     var showHelp = false
     var showVersion = false
@@ -32,6 +33,7 @@ func printHelp() {
       -t, --theme NAME    auto (default), dark, or light
       -o, --out DIR       Write page-001.png, page-002.png, ... into DIR
           --text          Print the document as plain text instead of images
+          --view          In-pane pager: t toggles rendered/text; n/p page; q quit
           --max-pages N   Stop after N pages (default 400)
       -v, --verbose       Report what is happening on stderr
       -V, --version       Print the version
@@ -93,6 +95,8 @@ func parseArguments() -> Options {
             options.outDir = value(argument)
         case "--text":
             options.text = true
+        case "--view":
+            options.view = true
         case "--max-pages":
             guard let pages = Int(value(argument)), pages > 0 else {
                 FileHandle.standardError.write(Data("rexmd: --max-pages needs a positive number\n".utf8))
@@ -146,6 +150,14 @@ func readMarkdown(_ options: Options) -> (text: String, baseURL: URL?) {
 var options = parseArguments()
 if options.showHelp { printHelp(); exit(0) }
 if options.showVersion { print("rexmd \(version)"); exit(0) }
+if options.view && (options.text || options.outDir != nil) {
+    log("--view cannot be combined with --text or --out")
+    exit(2)
+}
+if options.view && isatty(STDOUT_FILENO) != 1 {
+    log("--view requires a terminal")
+    exit(1)
+}
 
 let input = readMarkdown(options)
 var markdown = Markdown.stripFrontMatter(input.text)
@@ -163,13 +175,17 @@ application.setActivationPolicy(.accessory)
 
 let size = Terminal.detectSize()
 let renderWidth = min(options.width ?? size.cols, size.cols)
-let renderHeight = size.rows
+let renderHeight = options.view ? max(1, size.rows - 2) : size.rows
 
 if options.verbose {
     log("terminal \(size.cols)x\(size.rows), cell \(size.cellW)x\(size.cellH)px, rendering \(renderWidth) columns")
 }
 
 let probe = Terminal.probe(fallback: .darkDefault)
+if options.view && !probe.kittyGraphics {
+    log("--view requires Kitty graphics support")
+    exit(1)
+}
 let colors = probe.colors
 let palette = Palette.make(theme: options.theme, colors: colors)
 
@@ -278,6 +294,10 @@ if options.verbose {
 var pageNumber = 0
 var wroteAny = false
 var outDirectory: URL?
+let viewerDirectory = options.view
+    ? FileManager.default.temporaryDirectory.appendingPathComponent("rexmd-\(UUID().uuidString)")
+    : nil
+if let viewerDirectory { options.outDir = viewerDirectory.path }
 
 if let outDir = options.outDir {
     let url = URL(fileURLWithPath: (outDir as NSString).expandingTildeInPath, isDirectory: true)
@@ -347,4 +367,8 @@ if wroteAny, outDirectory == nil {
 
 if interactive {
     Terminal.setProgramStatus("finished")
+}
+if let viewerDirectory {
+    Viewer.run(directory: viewerDirectory, text: renderer.plainText(), cols: renderWidth, rows: size.rows)
+    try? FileManager.default.removeItem(at: viewerDirectory)
 }
