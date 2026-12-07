@@ -191,6 +191,36 @@ final class Renderer: NSObject, WKNavigationDelegate {
         evaluate("document.body.innerText") as? String ?? ""
     }
 
+    func selectedText(section: String?, code: Int?) -> String? {
+        if let code {
+            return evaluate("document.querySelectorAll('article pre code')[\(code - 1)]?.textContent ?? null") as? String
+        }
+        guard let section else { return plainText() }
+        // Encode the title as data, never interpolate it as JavaScript source.
+        guard let data = try? JSONSerialization.data(withJSONObject: [section]),
+              let title = String(data: data, encoding: .utf8) else { return nil }
+        return evaluate("""
+        (function () {
+          const headings = Array.from(document.querySelectorAll('article h1, article h2, article h3, article h4, article h5, article h6'));
+          const matches = headings.filter(h => h.textContent.trim() === \(title)[0]);
+          if (matches.length !== 1) return null;
+          const start = matches[0];
+          const next = headings.slice(headings.indexOf(start) + 1)
+            .find(h => Number(h.tagName[1]) <= Number(start.tagName[1]));
+          const range = document.createRange();
+          range.setStartBefore(start);
+          if (next) range.setEndBefore(next);
+          else range.setEnd(document.querySelector('article'), document.querySelector('article').childNodes.length);
+          const container = document.createElement('div');
+          container.appendChild(range.cloneContents());
+          document.body.appendChild(container);
+          const text = container.innerText;
+          container.remove();
+          return text.trim();
+        })()
+        """) as? String
+    }
+
     // MARK: - Snapshot plumbing
 
     private func takeSnapshot() -> NSImage? {

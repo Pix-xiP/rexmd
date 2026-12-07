@@ -67,6 +67,19 @@ search in `less`, and `q` to close it. Works with `--view` and piped input too.
 Requires running inside Rex. The snapshot is removed when `less` exits normally;
 it does not track subsequent document edits.
 
+### Copy without selecting pixels
+
+```sh
+rexmd --copy README.md                  # whole rendered text
+rexmd --copy --section "Usage" README.md # heading + section, including subsections
+rexmd --copy --code 1 README.md          # first fenced/indented code block
+rexmd --text --section "Usage" README.md # inspect a selection without copying
+```
+
+Heading titles are exact and case-sensitive; duplicate titles are rejected.
+Code is copied without syntax markup. Clipboard commands write to the macOS
+clipboard on the machine running rexmd (not a remote Rex client's clipboard).
+
 * Rex reports the pane's exact cell size, so text is rendered at the same
   physical size as the terminal font. `--scale` nudges it.
 * Long documents are split into viewport-sized pages; each page is placed in the

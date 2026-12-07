@@ -96,6 +96,17 @@ else:
 
 
 with tempfile.TemporaryDirectory(prefix="rexmd-tests-") as temp:
+    source = pathlib.Path(temp) / "selection.md"
+    source.write_text('# First\n\nalpha\n\n## Child\n\nbeta\n\n```swift\nlet x = 1\n```\n\n# Last\n\nomega\n')
+    section = subprocess.check_output([BIN, "--text", "--section", "First", str(source)], text=True)
+    assert "alpha" in section and "beta" in section and "omega" not in section
+    code = subprocess.check_output([BIN, "--text", "--code", "1", str(source)], text=True)
+    assert code.strip() == "let x = 1"
+    missing = subprocess.run([BIN, "--text", "--section", "Missing", str(source)], capture_output=True)
+    assert missing.returncode == 1
+    source.write_text("# Same\n\none\n\n# Same\n\ntwo\n")
+    ambiguous = subprocess.run([BIN, "--text", "--section", "Same", str(source)], capture_output=True)
+    assert ambiguous.returncode == 1
     output = subprocess.check_output([BIN, "--text", str(ROOT / "README.md")], text=True)
     assert "rexmd" in output and "Files" in output
     subprocess.run([BIN, "--out", temp, str(ROOT / "README.md")], check=True)

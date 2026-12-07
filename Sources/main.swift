@@ -12,6 +12,9 @@ struct Options {
     var text = false
     var view = false
     var companion = false
+    var copy = false
+    var section: String?
+    var code: Int?
     var verbose = false
     var showHelp = false
     var showVersion = false
@@ -36,6 +39,9 @@ func printHelp() {
           --text          Print the document as plain text instead of images
           --view          In-pane pager: t toggles rendered/text; n/p page; q quit
           --companion     Open a selectable text snapshot in a Rex split
+          --copy          Copy text to the macOS clipboard instead of displaying
+          --section TITLE Select one exact heading and its section (--copy/--text)
+          --code N        Select code block N, numbered from 1 (--copy/--text)
           --max-pages N   Stop after N pages (default 400)
       -v, --verbose       Report what is happening on stderr
       -V, --version       Print the version
@@ -101,6 +107,16 @@ func parseArguments() -> Options {
             options.view = true
         case "--companion":
             options.companion = true
+        case "--copy":
+            options.copy = true
+        case "--section":
+            options.section = value(argument)
+        case "--code":
+            guard let number = Int(value(argument)), number > 0 else {
+                log("--code needs a positive block number")
+                exit(2)
+            }
+            options.code = number
         case "--max-pages":
             guard let pages = Int(value(argument)), pages > 0 else {
                 FileHandle.standardError.write(Data("rexmd: --max-pages needs a positive number\n".utf8))
@@ -154,6 +170,18 @@ func readMarkdown(_ options: Options) -> (text: String, baseURL: URL?) {
 var options = parseArguments()
 if options.showHelp { printHelp(); exit(0) }
 if options.showVersion { print("rexmd \(version)"); exit(0) }
+if options.copy && (options.text || options.view || options.companion || options.outDir != nil) {
+    log("--copy cannot be combined with --text, --view, --companion or --out")
+    exit(2)
+}
+if (options.section != nil || options.code != nil) && !(options.copy || options.text) {
+    log("--section and --code require --copy or --text")
+    exit(2)
+}
+if options.section != nil && options.code != nil {
+    log("choose either --section or --code")
+    exit(2)
+}
 if options.companion {
     guard ProcessInfo.processInfo.environment["REX_SESSION"] != nil,
           ProcessInfo.processInfo.environment["REX_BLOCK"] != nil else {
@@ -206,7 +234,7 @@ if options.view && !probe.kittyGraphics {
 let colors = probe.colors
 let palette = Palette.make(theme: options.theme, colors: colors)
 
-if !options.text, options.outDir == nil {
+if !options.text, !options.copy, options.outDir == nil {
     guard isatty(STDOUT_FILENO) == 1 else {
         log("stdout is not a terminal; use --out DIR or --text")
         exit(1)
@@ -226,7 +254,7 @@ let html = HTMLPage.build(html: documentHTML,
 let pixelWidth = renderWidth * size.cellW
 let pixelHeight = renderHeight * size.cellH
 
-let interactive = !options.text && options.outDir == nil
+let interactive = !options.text && !options.copy && options.outDir == nil
 if interactive {
     Terminal.setProgramStatus("working", message: "Rendering Markdown")
 }
@@ -242,8 +270,22 @@ guard renderer.load(html: html, baseURL: input.baseURL) else {
     exit(1)
 }
 
-if options.text {
-    print(renderer.plainText())
+if options.text || options.copy {
+    guard let text = renderer.selectedText(section: options.section, code: options.code) else {
+        log("selection not found or heading is ambiguous; use an exact, unique heading or a valid code block number")
+        exit(1)
+    }
+    if options.copy {
+        let clipboard = NSPasteboard.general
+        clipboard.clearContents()
+        guard clipboard.setString(text, forType: .string) else {
+            log("could not write to the clipboard")
+            exit(1)
+        }
+        log("copied to clipboard")
+    } else {
+        print(text)
+    }
     exit(0)
 }
 if options.companion {
