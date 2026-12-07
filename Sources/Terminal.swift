@@ -42,11 +42,11 @@ enum Terminal {
     /// last requested, which is the size images are actually drawn at.
     static func sizeFromRex() -> TermSize? {
         let env = ProcessInfo.processInfo.environment
-        guard let session = env["REX_SESSION"], let block = env["REX_BLOCK"] else { return nil }
+        guard let block = env["REX_BLOCK"], !block.isEmpty else { return nil }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["rex", "block", "call", "-s", session, "-b", block, "size"]
+        process.arguments = ["rex", "block", "call", "-b", block, "size"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
@@ -233,7 +233,7 @@ enum Terminal {
     // MARK: - Program status (OSC 7501)
 
     static func setProgramStatus(_ state: String, message: String? = nil) {
-        guard ProcessInfo.processInfo.environment["REX_SESSION"] != nil else { return }
+        guard ProcessInfo.processInfo.environment["REX_BLOCK"] != nil else { return }
         var payload = "state=\(state):app=rexmd"
         if let message {
             payload += ":msg=" + Data(message.utf8).base64EncodedString()

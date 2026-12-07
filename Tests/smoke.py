@@ -32,20 +32,21 @@ def viewer(companion=False, piped=False):
         rex.write_text("""#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:3] == ['block', 'call']:
-    print(json.dumps(dict(columns=80, rows=24, cell_width_px=8, cell_height_px=16)))
+    print(json.dumps(dict(columns=78, rows=24, cell_width_px=8, cell_height_px=16)))
 else:
     with open(os.environ['REXMD_TEST_RECORD'], 'w') as f:
         json.dump(sys.argv[1:], f)
 """)
         rex.chmod(0o755)
-        env.update(REX_SESSION="test-session", REX_BLOCK="test-block",
+        # Rex exports REX_BLOCK and REX_SERVER, but not REX_SESSION.
+        env.update(REX_BLOCK="test-block",
                    PATH=fixture.name + os.pathsep + env["PATH"],
                    REXMD_TEST_RECORD=str(record))
     # A controlling terminal is required for the viewer's /dev/tty.
     def terminal():
         os.setsid()
         fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-    process = subprocess.Popen([BIN, "--view"] + (["--companion"] if companion else []) +
+    process = subprocess.Popen([BIN, "--view"] + (["--companion", "--verbose"] if companion else []) +
                                ["-" if piped else str(source)],
                                stdin=subprocess.PIPE if piped else slave, stdout=slave, stderr=slave,
                                env=env, preexec_fn=terminal)
@@ -104,6 +105,8 @@ else:
         if companion:
             args = json.loads(record.read_text())
             assert "--split=right" in args and "--focus=false" in args
+            assert args[args.index("-b") + 1] == "test-block" and "-s" not in args
+            assert b"terminal 78x24" in received, "Rex geometry was not detected without REX_SESSION"
             snapshot = pathlib.Path(args[-1])
             assert "rexmd" in snapshot.read_text()
             assert "Refresh confirmed" not in snapshot.read_text(), "refresh opened another companion"

@@ -183,9 +183,8 @@ if options.section != nil && options.code != nil {
     exit(2)
 }
 if options.companion {
-    guard ProcessInfo.processInfo.environment["REX_SESSION"] != nil,
-          ProcessInfo.processInfo.environment["REX_BLOCK"] != nil else {
-        log("--companion must run inside a Rex pane")
+    guard let block = ProcessInfo.processInfo.environment["REX_BLOCK"], !block.isEmpty else {
+        log("--companion needs REX_BLOCK; run inside a Rex pane")
         exit(1)
     }
     if options.text || options.outDir != nil {

@@ -74,6 +74,7 @@ without taking focus. Select and copy text normally in that pane; use `/` to
 search in `less`, and `q` to close it. Works with `--view` and piped input too.
 Requires running inside Rex. The snapshot is removed when `less` exits normally;
 it does not track subsequent document edits.
+The pane is identified by Rex's `REX_BLOCK`; `REX_SESSION` is not required.
 
 ### Copy without selecting pixels
 

@@ -3,8 +3,8 @@ import Foundation
 enum Companion {
     static func open(text: String) {
         let env = ProcessInfo.processInfo.environment
-        guard let session = env["REX_SESSION"], let block = env["REX_BLOCK"] else {
-            log("--companion must run inside a Rex pane")
+        guard let block = env["REX_BLOCK"], !block.isEmpty else {
+            log("--companion needs REX_BLOCK; run inside a Rex pane")
             exit(1)
         }
         let file = FileManager.default.temporaryDirectory
@@ -19,7 +19,7 @@ enum Companion {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         // Arguments never become shell source. The companion removes only its snapshot.
-        process.arguments = ["rex", "run", "-s", session, "-b", block,
+        process.arguments = ["rex", "run", "-b", block,
                              "--split=right", "--focus=false", "--label", "rexmd text",
                              "--shell=none", "--", "/bin/sh", "-c",
                              "trap 'rm -f -- \"$1\"' EXIT; /usr/bin/less -- \"$1\"",
