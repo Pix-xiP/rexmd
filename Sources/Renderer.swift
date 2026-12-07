@@ -39,6 +39,7 @@ final class Renderer: NSObject, WKNavigationDelegate {
                                  backing: .buffered,
                                  defer: false)
             panel.isOpaque = false
+            panel.isReleasedWhenClosed = false
             panel.backgroundColor = .clear
             panel.hasShadow = false
             panel.ignoresMouseEvents = true
@@ -54,6 +55,8 @@ final class Renderer: NSObject, WKNavigationDelegate {
         super.init()
         webView.navigationDelegate = self
     }
+
+    deinit { window?.close() }
 
     // MARK: - Loading
 
@@ -158,6 +161,28 @@ final class Renderer: NSObject, WKNavigationDelegate {
             guard pair.count == 2 else { return nil }
             return (top: pair[0], bottom: pair[1])
         }
+    }
+
+    /// Text line boxes provide a fallback when a paragraph, table or code block
+    /// is taller than a viewport. Images taller than a viewport may still split.
+    func lineRects() -> [(top: Double, bottom: Double)] {
+        guard let pairs = evaluate("""
+        (function () {
+          const walker = document.createTreeWalker(document.querySelector('article'), NodeFilter.SHOW_TEXT);
+          const rects = [];
+          let node;
+          while ((node = walker.nextNode())) {
+            if (!node.textContent.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            for (const r of range.getClientRects()) {
+              if (r.height > 0) rects.push([r.top + scrollY, r.bottom + scrollY]);
+            }
+          }
+          return rects;
+        })()
+        """) as? [[Double]] else { return [] }
+        return pairs.compactMap { $0.count == 2 ? (top: $0[0], bottom: $0[1]) : nil }
     }
 
     // MARK: - Diagnostics

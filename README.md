@@ -41,6 +41,11 @@ rexmd [options] -        (read Markdown from stdin)
   -t, --theme NAME    auto (default), dark, or light
   -o, --out DIR       Write page-001.png, page-002.png, ... into DIR
       --text          Print the document as plain text instead of images
+      --view          Pager: t toggles text; n/p page; r refresh; q quit
+      --companion     Open selectable text in a Rex split
+      --copy          Copy text to the macOS clipboard
+      --section TITLE Select an exact heading (--copy/--text)
+      --code N        Select code block N, numbered from 1 (--copy/--text)
       --max-pages N   Stop after N pages (default 400)
   -v, --verbose       Report what is happening on stderr
   -h, --help          Print help
@@ -56,6 +61,9 @@ blends into the pane instead of sitting in a coloured box.
 `rexmd --view README.md` opens a pager inside Rex. Press `t` to switch
 between rendered pages and selectable terminal text, `n`/`p` to change pages,
 and `q` to return to your shell. Each mode remembers its own page.
+Press `r` after editing the file or resizing the pane: it re-reads the file and
+renders at the current pane size, starting at page one. Piped input is retained
+for re-rendering; refresh does not open another companion pane.
 Use Rex's normal selection gesture in text mode. The default invocation still
 prints images into scrollback and exits.
 
@@ -84,15 +92,34 @@ clipboard on the machine running rexmd (not a remote Rex client's clipboard).
   physical size as the terminal font. `--scale` nudges it.
 * Long documents are split into viewport-sized pages; each page is placed in the
   scrollback, so the whole document scrolls naturally.
+  Breaks prefer gaps between blocks, then gaps between text lines for oversized
+  blocks. Oversized images or lines may still be split. Page heights are padded
+  to whole terminal rows; short viewer pages keep their original proportions.
 * If Rex is unavailable, `rexmd` falls back to the pty size and the
   `CSI 16 t` cell-size query, then to 80x24 at 8x16 pixels.
 * `--text` and `--out` work anywhere, without a terminal.
+* Piped input uses the output pane's tty for graphics/colour queries, leaving the input intact.
+* `--max-pages` bounds pagination work and warns if output is truncated.
+
+## Development checks
+
+```sh
+./build.sh
+python3 Tests/smoke.py
+```
+
+Tests cover text extraction, export, pagination, a simulated Kitty terminal,
+rendered/text navigation, refresh after resize and edits, piped input, and Rex
+companion arguments via a stub CLI. Actual Rex mouse selection is a manual check.
 
 ## Files
 
 | Path | Purpose |
 | --- | --- |
-| `Sources/main.swift` | CLI, pagination, output |
+| `Sources/main.swift` | CLI, rendering and output |
+| `Sources/Pagination.swift` | Block/line-aware page boundaries |
+| `Sources/Viewer.swift` | In-pane rendered/text pager |
+| `Sources/Companion.swift` | Rex text split |
 | `Sources/Terminal.swift` | size/colour probing, Kitty graphics, program status |
 | `Sources/Renderer.swift` | offscreen WebKit rendering and page snapshots |
 | `Sources/HTML.swift` | Markdown → HTML, typography and palette |

@@ -16,13 +16,16 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 BIN = str(ROOT / "bin/rexmd")
 
 
-def viewer(companion=False):
+def viewer(companion=False, piped=False):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 640, 384))
     env = dict(os.environ)
     env.pop("REX_SESSION", None)
     env.pop("REX_BLOCK", None)
     fixture = tempfile.TemporaryDirectory(prefix="rexmd-rex-stub-")
+    source = pathlib.Path(fixture.name) / "input.md"
+    original = (ROOT / "README.md").read_text()
+    source.write_text(original)
     record = pathlib.Path(fixture.name) / "calls.json"
     if companion:
         rex = pathlib.Path(fixture.name) / "rex"
@@ -43,23 +46,29 @@ else:
         os.setsid()
         fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
     process = subprocess.Popen([BIN, "--view"] + (["--companion"] if companion else []) +
-                               [str(ROOT / "README.md")],
-                               stdin=slave, stdout=slave, stderr=slave,
+                               ["-" if piped else str(source)],
+                               stdin=subprocess.PIPE if piped else slave, stdout=slave, stderr=slave,
                                env=env, preexec_fn=terminal)
+    if piped:
+        process.stdin.write(original.encode())
+        process.stdin.close()
     received = b""
     stage = 0
-    deadline = time.monotonic() + 40
+    answered = 0
+    deadline = time.monotonic() + 60
     try:
         while process.poll() is None and time.monotonic() < deadline:
             if not select.select([master], [], [], 0.1)[0]:
                 continue
             data = os.read(master, 65536)
             received += data
-            if b"\x1b_Gi=1,a=q" in received and stage == 0:
+            if received.count(b"\x1b_Gi=1,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\") > answered:
                 os.write(master, b"\x1b]10;rgb:dddd/dddd/dddd\x1b\\"
                                  b"\x1b]11;rgb:1111/1111/1111\x1b\\"
                                  b"\x1b_Gi=1;OK\x1b\\")
-                stage = 1
+                if stage == 0:
+                    stage = 1
+                answered += 1
             if b"Rendered 1/" in received and stage == 1:
                 os.write(master, b"t")
                 stage = 2
@@ -67,10 +76,22 @@ else:
                 os.write(master, b"n")
                 stage = 3
             if b"Text 2/" in received and stage == 3:
-                os.write(master, b"q")
+                source.write_text("Refresh confirmed\n\n" + original)
+                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 96, 768, 480))
+                os.write(master, b"r")
                 stage = 4
+            if received.count(b"Rendered 1/") >= 2 and stage == 4:
+                if not companion:
+                    assert b"c=96" in received, "refresh did not use the new pane width"
+                os.write(master, b"t")
+                stage = 5
+            if received.count(b"Text 1/") >= 2 and stage == 5:
+                if not piped:
+                    assert b"Refresh confirmed" in received, "file edits not refreshed"
+                os.write(master, b"q")
+                stage = 6
         assert process.wait(timeout=3) == 0, received[-2000:]
-        assert stage == 4, received[-2000:]
+        assert stage == 6, received[-2000:]
         while select.select([master], [], [], 0)[0]:
             try:
                 data = os.read(master, 65536)
@@ -85,6 +106,7 @@ else:
             assert "--split=right" in args and "--focus=false" in args
             snapshot = pathlib.Path(args[-1])
             assert "rexmd" in snapshot.read_text()
+            assert "Refresh confirmed" not in snapshot.read_text(), "refresh opened another companion"
             snapshot.unlink()  # Stub didn't actually start less.
     finally:
         if process.poll() is None:
@@ -96,6 +118,10 @@ else:
 
 
 with tempfile.TemporaryDirectory(prefix="rexmd-tests-") as temp:
+    pagination_test = str(pathlib.Path(temp) / "pagination-test")
+    subprocess.run(["swiftc", str(ROOT / "Sources/Pagination.swift"),
+                    str(ROOT / "Tests/PaginationTests.swift"), "-o", pagination_test], check=True)
+    subprocess.run([pagination_test], check=True)
     source = pathlib.Path(temp) / "selection.md"
     source.write_text('# First\n\nalpha\n\n## Child\n\nbeta\n\n```swift\nlet x = 1\n```\n\n# Last\n\nomega\n')
     section = subprocess.check_output([BIN, "--text", "--section", "First", str(source)], text=True)
@@ -111,8 +137,19 @@ with tempfile.TemporaryDirectory(prefix="rexmd-tests-") as temp:
     assert "rexmd" in output and "Files" in output
     subprocess.run([BIN, "--out", temp, str(ROOT / "README.md")], check=True)
     assert list(pathlib.Path(temp).glob("page-*.png"))
+    limited = pathlib.Path(temp) / "limited"
+    result = subprocess.run([BIN, "--max-pages", "1", "--out", str(limited),
+                             str(ROOT / "README.md")], capture_output=True)
+    assert result.returncode == 0 and b"truncated" in result.stderr
+    assert len(list(limited.glob("page-*.png"))) == 1
+    blocked = pathlib.Path(temp) / "blocked"
+    (blocked / "page-001.png").mkdir(parents=True)
+    result = subprocess.run([BIN, "--out", str(blocked), str(ROOT / "README.md")],
+                            capture_output=True)
+    assert result.returncode == 1 and b"cannot write" in result.stderr
     invalid = subprocess.run([BIN, "--view", "--text"], capture_output=True)
     assert invalid.returncode == 2
 viewer()
 viewer(companion=True)
+viewer(piped=True)
 print("smoke tests passed")

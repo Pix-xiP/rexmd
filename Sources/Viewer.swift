@@ -1,9 +1,10 @@
 import Foundation
+import AppKit
 
 /// An opt-in pager. Ordinary rexmd output still goes into normal scrollback.
 enum Viewer {
-    static func run(directory: URL, text: String, cols: Int, rows: Int) {
-        let tty = open("/dev/tty", O_RDWR)
+    static func run(directory: URL, text: String, cols: Int, rows: Int, cellHeight: Int) -> Bool {
+        let tty = Terminal.openTTY()
         guard tty >= 0 else { log("viewer needs a controlling terminal"); exit(1) }
         defer { close(tty) }
         var original = termios()
@@ -20,8 +21,10 @@ enum Viewer {
         }
         let files = ((try? FileManager.default.contentsOfDirectory(at: directory,
                      includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "png" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        let lines = text.components(separatedBy: "\n").flatMap { line -> [String] in
+            .filter { $0.pathExtension == "png" }
+            .sorted { $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedAscending }
+        let safeText = String(text.unicodeScalars.filter { $0.value >= 32 || $0 == "\n" || $0 == "\t" })
+        let lines = safeText.components(separatedBy: "\n").flatMap { line -> [String] in
             // Wrap for the text pager without changing the clipboard text.
             if line.isEmpty { return [""] }
             var rest = line[...]
@@ -44,13 +47,17 @@ enum Viewer {
             if textMode {
                 output(lines.dropFirst(page * height).prefix(height).joined(separator: "\r\n"))
             } else if page < files.count, let data = try? Data(contentsOf: files[page]) {
-                Terminal.emitKittyImage(data, cols: cols, rows: height, imageID: 424242)
+                let pixels = NSBitmapImageRep(data: data)?.pixelsHigh ?? height * cellHeight
+                let imageRows = min(height, max(1, (pixels + cellHeight - 1) / cellHeight))
+                Terminal.emitKittyImage(data, cols: cols, rows: imageRows, imageID: 424242)
             }
-            output("\u{1b}[\(rows);1H\u{1b}[2K\(textMode ? "Text" : "Rendered") \(page + 1)/\(count) · t toggle · n/p page · q quit")
+            let status = "\(textMode ? "Text" : "Rendered") \(page + 1)/\(count) · t toggle · n/p page · r refresh · q quit"
+            output("\u{1b}[\(rows);1H\u{1b}[2K" + String(status.prefix(max(1, cols - 1))))
             var key: UInt8 = 0
             guard read(tty, &key, 1) == 1 else { break }
             switch key {
-            case 113, 3, 4: return
+            case 113, 3, 4: return false
+            case 114: return true
             case 116: textMode.toggle()
             case 110, 32, 106:
                 if textMode { textPage = min(count - 1, textPage + 1) }
@@ -61,5 +68,6 @@ enum Viewer {
             default: break
             }
         }
+        return false
     }
 }

@@ -202,235 +202,204 @@ if options.view && isatty(STDOUT_FILENO) != 1 {
     exit(1)
 }
 
-let input = readMarkdown(options)
-var markdown = Markdown.stripFrontMatter(input.text)
+/// Return true only when the user requests another render.
+func render(_ requested: Options, input: (text: String, baseURL: URL?)) -> Bool {
+    var options = requested
+    var markdown = Markdown.stripFrontMatter(input.text)
 
-if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-    if options.file != nil || options.text {
-        log("nothing to render")
-        exit(0)
+    if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if options.file != nil || options.text {
+            log("nothing to render")
+            return false
+        }
+        markdown = "*(empty document)*"
     }
-    markdown = "*(empty document)*"
-}
 
-let application = NSApplication.shared
-application.setActivationPolicy(.accessory)
+    let application = NSApplication.shared
+    application.setActivationPolicy(.accessory)
 
-let size = Terminal.detectSize()
-// Rex's default companion split gets half the available columns, minus its divider.
-let availableColumns = options.companion ? max(11, (size.cols - 1) / 2) : size.cols
-let renderWidth = min(options.width ?? availableColumns, availableColumns)
-let renderHeight = options.view ? max(1, size.rows - 2) : size.rows
+    let size = Terminal.detectSize()
+    // Rex's default companion split gets half the columns, minus its divider.
+    let availableColumns = options.companion ? max(11, (size.cols - 1) / 2) : size.cols
+    let renderWidth = min(options.width ?? availableColumns, availableColumns)
+    let renderHeight = options.view ? max(1, size.rows - 2) : size.rows
 
-if options.verbose {
-    log("terminal \(size.cols)x\(size.rows), cell \(size.cellW)x\(size.cellH)px, rendering \(renderWidth) columns")
-}
+    if options.verbose {
+        log("terminal \(size.cols)x\(size.rows), cell \(size.cellW)x\(size.cellH)px, rendering \(renderWidth) columns")
+    }
 
-let probe = Terminal.probe(fallback: .darkDefault)
-if options.view && !probe.kittyGraphics {
-    log("--view requires Kitty graphics support")
-    exit(1)
-}
-let colors = probe.colors
-let palette = Palette.make(theme: options.theme, colors: colors)
-
-if !options.text, !options.copy, options.outDir == nil {
-    guard isatty(STDOUT_FILENO) == 1 else {
-        log("stdout is not a terminal; use --out DIR or --text")
+    let probe = options.text || options.copy || options.outDir != nil
+        ? Terminal.Probe(colors: .darkDefault, kittyGraphics: false)
+        : Terminal.probe(fallback: .darkDefault)
+    if options.view && !probe.kittyGraphics {
+        log("--view requires Kitty graphics support")
         exit(1)
     }
-    if !probe.kittyGraphics {
-        log("this terminal does not support the Kitty graphics protocol; printing plain text")
-        options.text = true
-    }
-}
+    let colors = probe.colors
+    let palette = Palette.make(theme: options.theme, colors: colors)
 
-let documentHTML = Markdown.inlineImages(Markdown.toHTML(markdown), baseURL: input.baseURL)
-let html = HTMLPage.build(html: documentHTML,
-                          palette: palette,
-                          size: TermSize(cols: renderWidth, rows: renderHeight, cellW: size.cellW, cellH: size.cellH),
-                          scale: options.scale)
-
-let pixelWidth = renderWidth * size.cellW
-let pixelHeight = renderHeight * size.cellH
-
-let interactive = !options.text && !options.copy && options.outDir == nil
-if interactive {
-    Terminal.setProgramStatus("working", message: "Rendering Markdown")
-}
-
-let renderer = Renderer(viewWidth: pixelWidth,
-                        viewHeight: pixelHeight,
-                        background: colors.background,
-                        attachToWindow: true)
-
-guard renderer.load(html: html, baseURL: input.baseURL) else {
-    log("WebKit could not load the document")
-    if interactive { Terminal.setProgramStatus("failed", message: "WebKit could not load the document") }
-    exit(1)
-}
-
-if options.text || options.copy {
-    guard let text = renderer.selectedText(section: options.section, code: options.code) else {
-        log("selection not found or heading is ambiguous; use an exact, unique heading or a valid code block number")
-        exit(1)
-    }
-    if options.copy {
-        let clipboard = NSPasteboard.general
-        clipboard.clearContents()
-        guard clipboard.setString(text, forType: .string) else {
-            log("could not write to the clipboard")
+    if !options.text, !options.copy, options.outDir == nil {
+        guard isatty(STDOUT_FILENO) == 1 else {
+            log("stdout is not a terminal; use --out DIR or --text")
             exit(1)
         }
-        log("copied to clipboard")
-    } else {
-        print(text)
-    }
-    exit(0)
-}
-if options.companion {
-    Companion.open(text: renderer.plainText())
-}
-
-if options.verbose {
-    log("view: \(renderer.viewGeometry)")
-    log("metrics: \(renderer.debugMetrics())")
-}
-
-let contentHeight = renderer.contentHeight()
-guard contentHeight > 0 else {
-    log("the document rendered with no height")
-    if interactive { Terminal.setProgramStatus("failed", message: "Empty document") }
-    exit(1)
-}
-
-if options.verbose {
-    log("document is \(pixelWidth)x\(contentHeight)px, \(Int(ceil(Double(contentHeight) / Double(pixelHeight)))) page(s)")
-}
-
-// Choose page boundaries that do not cut through a line, a code block or a
-// table. Pages are a whole number of terminal rows tall so they stack flush.
-let rects = renderer.blockRects().sorted { $0.top < $1.top }
-if options.verbose {
-    log("block rects: \(rects.count)")
-}
-let minimumPage = Int(Double(pixelHeight) * 0.55)
-
-func isSafeBreak(_ y: Int) -> Bool {
-    let value = Double(y)
-    for rect in rects {
-        if value > rect.top + 2 && value < rect.bottom - 2 { return false }
-    }
-    return true
-}
-
-var pages: [(start: Int, end: Int)] = []
-var cursor = 0
-while cursor < contentHeight {
-    if cursor + pixelHeight >= contentHeight {
-        pages.append((cursor, contentHeight))
-        break
-    }
-    // Leave at least a few lines for the following page instead of a sliver.
-    let minimumTail = 5 * size.cellH
-    var desired = cursor + pixelHeight
-    if contentHeight - desired < minimumTail {
-        desired = max(cursor + minimumPage, contentHeight - minimumTail)
+        if !probe.kittyGraphics {
+            log("this terminal does not support the Kitty graphics protocol; printing plain text")
+            options.text = true
+        }
     }
 
-    var chosen = desired
-    var candidate = chosen - (chosen % size.cellH)
-    while candidate > cursor + minimumPage {
-        if isSafeBreak(candidate) { chosen = candidate; break }
-        candidate -= size.cellH
-    }
-    if chosen <= cursor { chosen = min(cursor + pixelHeight, contentHeight) }
-    pages.append((cursor, chosen))
-    cursor = chosen
-}
-
-if options.verbose {
-    log("pages: " + pages.map { "[\($0.start)..<\($0.end)]" }.joined(separator: " "))
-}
-
-var pageNumber = 0
-var wroteAny = false
-var outDirectory: URL?
-let viewerDirectory = options.view
-    ? FileManager.default.temporaryDirectory.appendingPathComponent("rexmd-\(UUID().uuidString)")
-    : nil
-if let viewerDirectory { options.outDir = viewerDirectory.path }
-
-if let outDir = options.outDir {
-    let url = URL(fileURLWithPath: (outDir as NSString).expandingTildeInPath, isDirectory: true)
-    do {
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    } catch {
-        log("cannot create \(outDir): \(error.localizedDescription)")
-        exit(1)
-    }
-    outDirectory = url
-}
-
-let baseImageID = UInt32.random(in: 1_000_000...2_000_000_000)
-
-for page in pages {
-    if pageNumber >= options.maxPages {
-        if options.verbose { log("stopping at \(options.maxPages) pages") }
-        break
+    let documentHTML = Markdown.inlineImages(Markdown.toHTML(markdown), baseURL: input.baseURL)
+    let html = HTMLPage.build(html: documentHTML,
+                              palette: palette,
+                              size: TermSize(cols: renderWidth, rows: renderHeight, cellW: size.cellW, cellH: size.cellH),
+                              scale: options.scale)
+    let pixelWidth = renderWidth * size.cellW
+    let pixelHeight = renderHeight * size.cellH
+    let interactive = !options.text && !options.copy && options.outDir == nil
+    if interactive {
+        Terminal.setProgramStatus("working", message: "Rendering Markdown")
     }
 
-    let visibleHeight = page.end - page.start
-    let pageRows = max(1, Int(ceil(Double(visibleHeight) / Double(size.cellH))))
-    let pagePixelHeight = pageRows * size.cellH
-
-    let png: Data?
-    if contentHeight > pixelHeight, page.start + pixelHeight > contentHeight {
-        // The browser cannot scroll past the end, so align the document bottom
-        // with the viewport bottom and keep the last part.
-        png = renderer.snapshotCropBottom(scrollY: contentHeight - pixelHeight,
-                                          width: pixelWidth,
-                                          height: pagePixelHeight,
-                                          visibleHeight: visibleHeight)
-    } else {
-        png = renderer.snapshotCropTop(scrollY: page.start,
-                                       width: pixelWidth,
-                                       height: pagePixelHeight,
-                                       visibleHeight: visibleHeight)
-    }
-
-    guard let png else {
-        log("page \(pageNumber + 1) failed to render")
-        if interactive { Terminal.setProgramStatus("failed", message: "A page failed to render") }
+    let renderer = Renderer(viewWidth: pixelWidth,
+                            viewHeight: pixelHeight,
+                            background: colors.background,
+                            attachToWindow: true)
+    guard renderer.load(html: html, baseURL: input.baseURL) else {
+        log("WebKit could not load the document")
+        if interactive { Terminal.setProgramStatus("failed", message: "WebKit could not load the document") }
         exit(1)
     }
 
-    if let directory = outDirectory {
-        let name = String(format: "page-%03d.png", pageNumber + 1)
-        try? png.write(to: directory.appendingPathComponent(name))
-    } else {
-        Terminal.emitKittyImage(png,
-                                cols: renderWidth,
-                                rows: pageRows,
-                                imageID: baseImageID &+ UInt32(pageNumber))
+    if options.text || options.copy {
+        guard let text = renderer.selectedText(section: options.section, code: options.code) else {
+            log("selection not found or heading is ambiguous; use an exact, unique heading or a valid code block number")
+            exit(1)
+        }
+        if options.copy {
+            let clipboard = NSPasteboard.general
+            clipboard.clearContents()
+            guard clipboard.setString(text, forType: .string) else {
+                log("could not write to the clipboard")
+                exit(1)
+            }
+            log("copied to clipboard")
+        } else {
+            print(text)
+        }
+        return false
+    }
+    if options.companion {
+        Companion.open(text: renderer.plainText())
     }
 
-    wroteAny = true
-    pageNumber += 1
+    if options.verbose {
+        log("view: \(renderer.viewGeometry)")
+        log("metrics: \(renderer.debugMetrics())")
+    }
+
+    let contentHeight = renderer.contentHeight()
+    guard contentHeight > 0 else {
+        log("the document rendered with no height")
+        if interactive { Terminal.setProgramStatus("failed", message: "Empty document") }
+        exit(1)
+    }
+    if options.verbose {
+        log("document is \(pixelWidth)x\(contentHeight)px, \(Int(ceil(Double(contentHeight) / Double(pixelHeight)))) page(s)")
+    }
+
+    let pages = Pagination.pages(contentHeight: contentHeight, viewport: pixelHeight,
+                                 blocks: renderer.blockRects(), lines: renderer.lineRects(),
+                                 limit: options.maxPages)
+    if let last = pages.last, last.end < contentHeight {
+        log("document truncated at \(options.maxPages) pages; increase --max-pages to see the rest")
+    }
+    if options.verbose {
+        log("pages: " + pages.map { "[\($0.start)..<\($0.end)]" }.joined(separator: " "))
+    }
+
+    var pageNumber = 0
+    var outDirectory: URL?
+    let viewerDirectory = options.view
+        ? FileManager.default.temporaryDirectory.appendingPathComponent("rexmd-\(UUID().uuidString)")
+        : nil
+    if let viewerDirectory { options.outDir = viewerDirectory.path }
+    defer {
+        if let viewerDirectory { try? FileManager.default.removeItem(at: viewerDirectory) }
+    }
+
+    if let outDir = options.outDir {
+        let url = URL(fileURLWithPath: (outDir as NSString).expandingTildeInPath, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        } catch {
+            log("cannot create \(outDir): \(error.localizedDescription)")
+            exit(1)
+        }
+        outDirectory = url
+    }
+
+    let baseImageID = UInt32.random(in: 1_000_000...2_000_000_000)
+    for page in pages {
+        let visibleHeight = page.end - page.start
+        let pageRows = max(1, Int(ceil(Double(visibleHeight) / Double(size.cellH))))
+        let pagePixelHeight = pageRows * size.cellH
+
+        let png: Data?
+        if contentHeight > pixelHeight, page.start + pixelHeight > contentHeight {
+            // The browser cannot scroll past the end; keep the viewport bottom.
+            png = renderer.snapshotCropBottom(scrollY: contentHeight - pixelHeight,
+                                              width: pixelWidth,
+                                              height: pagePixelHeight,
+                                              visibleHeight: visibleHeight)
+        } else {
+            png = renderer.snapshotCropTop(scrollY: page.start,
+                                           width: pixelWidth,
+                                           height: pagePixelHeight,
+                                           visibleHeight: visibleHeight)
+        }
+        guard let png else {
+            log("page \(pageNumber + 1) failed to render")
+            if interactive { Terminal.setProgramStatus("failed", message: "A page failed to render") }
+            exit(1)
+        }
+
+        if let directory = outDirectory {
+            let name = String(format: "page-%03d.png", pageNumber + 1)
+            do {
+                try png.write(to: directory.appendingPathComponent(name))
+            } catch {
+                log("cannot write \(name): \(error.localizedDescription)")
+                if interactive { Terminal.setProgramStatus("failed", message: "Cannot write page") }
+                exit(1)
+            }
+        } else {
+            Terminal.emitKittyImage(png,
+                                    cols: renderWidth,
+                                    rows: pageRows,
+                                    imageID: baseImageID &+ UInt32(pageNumber))
+        }
+        pageNumber += 1
+    }
+
+    if outDirectory != nil, options.verbose {
+        log("wrote \(pageNumber) page(s)")
+    }
+    if pageNumber > 0, outDirectory == nil {
+        FileHandle.standardOutput.write(Data("\r\n".utf8))
+    }
+
+    if interactive { Terminal.setProgramStatus("finished") }
+    if let viewerDirectory {
+        return Viewer.run(directory: viewerDirectory, text: renderer.plainText(),
+                          cols: renderWidth, rows: size.rows, cellHeight: size.cellH)
+    }
+    return false
 }
 
-if outDirectory != nil, options.verbose {
-    log("wrote \(pageNumber) page(s)")
-}
-
-if wroteAny, outDirectory == nil {
-    FileHandle.standardOutput.write(Data("\r\n".utf8))
-}
-
-if interactive {
-    Terminal.setProgramStatus("finished")
-}
-if let viewerDirectory {
-    Viewer.run(directory: viewerDirectory, text: renderer.plainText(), cols: renderWidth, rows: size.rows)
-    try? FileManager.default.removeItem(at: viewerDirectory)
+// Keep piped Markdown in memory; file-backed documents are re-read on refresh.
+var input = readMarkdown(options)
+while render(options, input: input) {
+    options.companion = false // Never create duplicate splits on refresh.
+    if let file = options.file, file != "-" { input = readMarkdown(options) }
 }

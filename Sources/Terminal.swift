@@ -29,6 +29,13 @@ struct TermColors {
 }
 
 enum Terminal {
+    /// Open the output pane's tty, independently of piped stdin. On macOS,
+    /// polling /dev/tty itself is unreliable; poll the concrete tty device.
+    static func openTTY() -> Int32 {
+        guard isatty(STDOUT_FILENO) == 1, let name = ttyname(STDOUT_FILENO) else { return -1 }
+        return open(name, O_RDWR)
+    }
+
     // MARK: - Size
 
     /// Ask Rex for the pane's exact size. The CLI reports the size the client
@@ -85,17 +92,20 @@ enum Terminal {
 
     /// Last resort: ask the terminal with CSI 16 t / 18 t.
     static func sizeFromCSI() -> TermSize? {
-        guard isatty(STDIN_FILENO) == 1 else { return nil }
+        guard isatty(STDOUT_FILENO) == 1 else { return nil }
+        let tty = openTTY()
+        guard tty >= 0 else { return nil }
+        defer { close(tty) }
         var old = termios()
-        guard tcgetattr(STDIN_FILENO, &old) == 0 else { return nil }
+        guard tcgetattr(tty, &old) == 0 else { return nil }
         var raw = old
         cfmakeraw(&raw)
         raw.c_oflag |= tcflag_t(OPOST)
-        tcsetattr(STDIN_FILENO, TCSANOW, &raw)
-        defer { tcsetattr(STDIN_FILENO, TCSANOW, &old) }
+        tcsetattr(tty, TCSANOW, &raw)
+        defer { tcsetattr(tty, TCSANOW, &old) }
 
         writeAll(STDOUT_FILENO, "\u{1b}[16t\u{1b}[18t")
-        let reply = readReply(until: "t", timeout: 0.4, stopAfter: 2)
+        let reply = readReply(until: "t", timeout: 0.4, stopAfter: 2, fd: tty)
 
         let cell = firstMatch(in: reply, pattern: #"\x1b\[6;(\d+);(\d+)t"#)
         let chars = firstMatch(in: reply, pattern: #"\x1b\[8;(\d+);(\d+)t"#)
@@ -123,21 +133,24 @@ enum Terminal {
 
     static func probe(fallback: TermColors) -> Probe {
         var result = Probe(colors: fallback, kittyGraphics: false)
-        guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else { return result }
+        guard isatty(STDOUT_FILENO) == 1 else { return result }
+        let tty = openTTY()
+        guard tty >= 0 else { return result }
+        defer { close(tty) }
 
         var old = termios()
-        guard tcgetattr(STDIN_FILENO, &old) == 0 else { return result }
+        guard tcgetattr(tty, &old) == 0 else { return result }
         var raw = old
         cfmakeraw(&raw)
-        tcsetattr(STDIN_FILENO, TCSANOW, &raw)
-        defer { tcsetattr(STDIN_FILENO, TCSADRAIN, &old) }
+        tcsetattr(tty, TCSANOW, &raw)
+        defer { tcsetattr(tty, TCSADRAIN, &old) }
 
         writeAll(STDOUT_FILENO, "\u{1b}]10;?\u{1b}\\\u{1b}]11;?\u{1b}\\\u{1b}_Gi=1,a=q,t=d,f=24,s=1,v=1;AAAA\u{1b}\\")
 
         var reply = ""
         let deadline = Date().addingTimeInterval(0.6)
         while Date() < deadline {
-            reply += readSome(timeout: 0.05)
+            reply += readSome(timeout: 0.05, fd: tty)
             let hasColors = reply.contains("\u{1b}]10;") && reply.contains("\u{1b}]11;")
             let hasGraphics = reply.contains(";OK")
             if hasColors && hasGraphics { break }
@@ -245,31 +258,31 @@ enum Terminal {
         }
     }
 
-    private static func readSome(timeout: TimeInterval) -> String {
-        var fds = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+    private static func readSome(timeout: TimeInterval, fd: Int32) -> String {
+        var fds = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         let ready = poll(&fds, 1, Int32(timeout * 1000))
         guard ready > 0, (fds.revents & Int16(POLLIN)) != 0 else { return "" }
         var buffer = [UInt8](repeating: 0, count: 1024)
-        let n = read(STDIN_FILENO, &buffer, buffer.count)
+        let n = read(fd, &buffer, buffer.count)
         guard n > 0 else { return "" }
         return String(decoding: buffer[0..<n], as: UTF8.self)
     }
 
     /// Read whatever the terminal sends back, stopping after `stopAfter`
     /// occurrences of `marker` or when the timeout expires.
-    private static func readReply(until marker: String, timeout: TimeInterval, stopAfter: Int) -> String {
+    private static func readReply(until marker: String, timeout: TimeInterval, stopAfter: Int, fd: Int32) -> String {
         var data = Data()
         let deadline = Date().addingTimeInterval(timeout)
         let markerBytes = Array(marker.utf8)
         var found = 0
 
         while Date() < deadline {
-            var fds = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+            var fds = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let ready = poll(&fds, 1, 20)
             guard ready > 0, (fds.revents & Int16(POLLIN)) != 0 else { continue }
 
             var buffer = [UInt8](repeating: 0, count: 1024)
-            let n = read(STDIN_FILENO, &buffer, buffer.count)
+            let n = read(fd, &buffer, buffer.count)
             if n <= 0 { break }
             data.append(contentsOf: buffer[0..<n])
 
