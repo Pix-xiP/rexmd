@@ -13,6 +13,12 @@ mode like any other output.
 rexmd README.md
 ```
 
+**Technicalities** 
+
+Technically, this could work inside any terminal that can render images with the Kitty
+image protocol, such as Kitty and Ghostty. However the ``--companion`` popout splits etc
+rely on the ability to do that in rex.
+
 ## Why
 
 Terminals can only approximate Markdown. `# heading` becomes bold text, `*italics*`
