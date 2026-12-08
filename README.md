@@ -126,7 +126,6 @@ clipboard on the machine running rexmd (not a remote Rex client's clipboard).
 ```sh
 swift build
 swift test
-python3 Tests/smoke.py
 ```
 
 `swift test` covers pagination and bundled JavaScript loading. The Python smoke
