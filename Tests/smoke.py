@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run after ./build.sh. Uses a simulated Kitty terminal, not the user's panes."""
+"""Run after swift build. Uses a simulated Kitty terminal, not the user's panes."""
 import fcntl
 import os
 import pathlib
@@ -11,9 +11,19 @@ import tempfile
 import termios
 import time
 import json
+import argparse
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BIN = str(ROOT / "bin/rexmd")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--configuration", choices=["debug", "release"], default="debug")
+args = parser.parse_args()
+build_dir = subprocess.check_output(
+    ["swift", "build", "-c", args.configuration, "--show-bin-path"],
+    cwd=ROOT, text=True
+).strip()
+BIN = str(pathlib.Path(build_dir) / "rexmd")
+if not pathlib.Path(BIN).is_file():
+    raise SystemExit(f"Build first: swift build -c {args.configuration}")
 
 
 def viewer(companion=False, piped=False):
@@ -42,7 +52,7 @@ else:
         env.update(REX_BLOCK="test-block",
                    PATH=fixture.name + os.pathsep + env["PATH"],
                    REXMD_TEST_RECORD=str(record))
-    # A controlling terminal is required for the viewer's /dev/tty.
+    # Give the simulated terminal its own session and controlling tty.
     def terminal():
         os.setsid()
         fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
@@ -121,10 +131,6 @@ else:
 
 
 with tempfile.TemporaryDirectory(prefix="rexmd-tests-") as temp:
-    pagination_test = str(pathlib.Path(temp) / "pagination-test")
-    subprocess.run(["swiftc", str(ROOT / "Sources/Pagination.swift"),
-                    str(ROOT / "Tests/PaginationTests.swift"), "-o", pagination_test], check=True)
-    subprocess.run([pagination_test], check=True)
     source = pathlib.Path(temp) / "selection.md"
     source.write_text('# First\n\nalpha\n\n## Child\n\nbeta\n\n```swift\nlet x = 1\n```\n\n# Last\n\nomega\n')
     section = subprocess.check_output([BIN, "--text", "--section", "First", str(source)], text=True)

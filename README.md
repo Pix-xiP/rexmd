@@ -23,12 +23,25 @@ heading sizes, syntax colour, proper tables.
 ## Install
 
 ```sh
-./build.sh
-ln -sf "$PWD/bin/rexmd" ~/.local/bin/rexmd
+swift build -c release
+mkdir -p ~/.local/bin
+ln -sf "$PWD/.build/release/rexmd" ~/.local/bin/rexmd
 ```
 
-Requires macOS with the Xcode command line tools (`swiftc`). The binary is
-self-contained: the Markdown parser and the syntax highlighter are embedded.
+Requires macOS 12 or later and Swift 5.9 or later (Xcode command line tools).
+There are no external package dependencies. The Markdown parser and syntax
+highlighter are local SwiftPM resources; rendering needs no CDN.
+
+For a development build, run directly with:
+
+```sh
+swift run rexmd --view README.md
+```
+
+SwiftPM builds into `.build`, not the old `bin` directory. The symlink above
+leaves the executable beside its resource bundle. If distributing or copying
+the executable elsewhere, copy `rexmd_rexmd.bundle` from the same build directory
+alongside it too; the executable alone is no longer self-contained.
 
 ## Usage
 
@@ -105,18 +118,24 @@ clipboard on the machine running rexmd (not a remote Rex client's clipboard).
 ## Development checks
 
 ```sh
-./build.sh
+swift build
+swift test
 python3 Tests/smoke.py
 ```
 
-Tests cover text extraction, export, pagination, a simulated Kitty terminal,
+`swift test` covers pagination and bundled JavaScript loading. The Python smoke
+tests cover text extraction, export, a simulated Kitty terminal,
 rendered/text navigation, refresh after resize and edits, piped input, and Rex
 companion arguments via a stub CLI. Actual Rex mouse selection is a manual check.
+To check an optimized build, use `swift build -c release` followed by
+`python3 Tests/smoke.py --configuration release`.
 
 ## Files
 
 | Path | Purpose |
 | --- | --- |
+| `Package.swift` | Executable, resources, frameworks, and test target |
+| `Sources/Assets.swift` | Loads bundled JavaScript through `Bundle.module` |
 | `Sources/main.swift` | CLI, rendering and output |
 | `Sources/Pagination.swift` | Block/line-aware page boundaries |
 | `Sources/Viewer.swift` | In-pane rendered/text pager |
@@ -124,5 +143,5 @@ companion arguments via a stub CLI. Actual Rex mouse selection is a manual check
 | `Sources/Terminal.swift` | size/colour probing, Kitty graphics, program status |
 | `Sources/Renderer.swift` | offscreen WebKit rendering and page snapshots |
 | `Sources/HTML.swift` | Markdown → HTML, typography and palette |
-| `assets/marked.min.js` | Markdown parser (MIT) |
-| `assets/highlight.js` | small syntax highlighter |
+| `Sources/Resources/marked.min.js` | Markdown parser (MIT) |
+| `Sources/Resources/highlight.js` | small syntax highlighter |

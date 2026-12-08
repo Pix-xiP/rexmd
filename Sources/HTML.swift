@@ -95,7 +95,7 @@ struct Palette {
 
 enum Markdown {
     /// Convert Markdown to HTML with marked, running inside JavaScriptCore so
-    /// the binary stays self-contained.
+    /// the parser runs locally using the SwiftPM resource bundle.
     static func toHTML(_ markdown: String) -> String {
         let context = JSContext()!
         context.exceptionHandler = { _, exception in
