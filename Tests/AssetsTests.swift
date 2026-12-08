@@ -12,4 +12,11 @@ final class AssetsTests: XCTestCase {
         XCTAssertTrue(Assets.highlightJS.contains("function highlight("))
         XCTAssertTrue(Assets.highlightJS.contains("tok-"))
     }
+
+    func testBundledThirdPartyLicense() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "marked-LICENSE", withExtension: "md"))
+        let license = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(license.contains("Copyright (c) 2018+, MarkedJS"))
+        XCTAssertTrue(license.contains("Permission is hereby granted"))
+    }
 }

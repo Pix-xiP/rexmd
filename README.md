@@ -13,7 +13,7 @@ mode like any other output.
 rexmd README.md
 ```
 
-**Technicalities** 
+**Technicalities**
 
 Technically, this could work inside any terminal that can render images with the Kitty
 image protocol, such as Kitty and Ghostty. However the ``--companion`` popout splits etc
@@ -135,6 +135,17 @@ rendered/text navigation, refresh after resize and edits, piped input, and Rex
 companion arguments via a stub CLI. Actual Rex mouse selection is a manual check.
 To check an optimized build, use `swift build -c release` followed by
 `python3 Tests/smoke.py --configuration release`.
+
+## Security
+
+Only render documents you trust. Raw HTML and JavaScript can run in WebKit,
+local image files can be read, and remote assets can make network requests.
+rexmd does not sanitize HTML or isolate network access.
+
+## Third-party software
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the vendored Markdown
+parser's license. That license applies to Marked, not to rexmd's own code.
 
 ## Files
 

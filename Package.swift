@@ -11,7 +11,11 @@ let package = Package(
         .executableTarget(
             name: "rexmd",
             path: "Sources",
-            resources: [.copy("Resources/marked.min.js"), .copy("Resources/highlight.js")],
+            resources: [
+                .copy("Resources/marked.min.js"),
+                .copy("Resources/highlight.js"),
+                .copy("Resources/marked-LICENSE.md")
+            ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("WebKit"),
