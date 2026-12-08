@@ -26,7 +26,6 @@ let package = Package(
             name: "RexmdTests",
             dependencies: ["rexmd"],
             path: "Tests",
-            exclude: ["smoke.py"]
         )
     ]
 )

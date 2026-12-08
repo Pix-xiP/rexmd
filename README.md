@@ -146,19 +146,3 @@ rexmd does not sanitize HTML or isolate network access.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the vendored Markdown
 parser's license. That license applies to Marked, not to rexmd's own code.
-
-## Files
-
-| Path | Purpose |
-| --- | --- |
-| `Package.swift` | Executable, resources, frameworks, and test target |
-| `Sources/Assets.swift` | Loads bundled JavaScript through `Bundle.module` |
-| `Sources/main.swift` | CLI, rendering and output |
-| `Sources/Pagination.swift` | Block/line-aware page boundaries |
-| `Sources/Viewer.swift` | In-pane rendered/text pager |
-| `Sources/Companion.swift` | Rex text split |
-| `Sources/Terminal.swift` | size/colour probing, Kitty graphics, program status |
-| `Sources/Renderer.swift` | offscreen WebKit rendering and page snapshots |
-| `Sources/HTML.swift` | Markdown → HTML, typography and palette |
-| `Sources/Resources/marked.min.js` | Markdown parser (MIT) |
-| `Sources/Resources/highlight.js` | small syntax highlighter |
